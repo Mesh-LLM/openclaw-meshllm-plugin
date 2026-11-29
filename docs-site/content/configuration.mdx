@@ -1,0 +1,71 @@
+---
+title: Configuration
+description: Every config field, default, accepted value, and environment fallback for the meshllm plugin.
+---
+
+# Configuration
+
+The plugin's config lives at `plugins.entries.meshllm.config` in
+`openclaw.json` and is validated by `resolveMeshPluginConfig` in
+[`src/config.ts`](https://github.com/Mesh-LLM/openclaw-meshllm-plugin/blob/main/src/config.ts).
+The authoritative schema is
+[`openclaw.plugin.json`](https://github.com/Mesh-LLM/openclaw-meshllm-plugin/blob/main/openclaw.plugin.json)
+(`additionalProperties: false` — unknown keys are rejected). Every field
+below may also come from an environment variable; an explicit config value
+wins.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `mode` | `"client"` | Join only (`client`), or join and serve a local model (`node`). |
+| `inviteToken` | `MESH_SDK_INVITE_TOKEN` | Public or private Mesh invite. Required at start — the runtime throws without it. |
+| `ownerKeypairHex` | `MESH_SDK_OWNER_KEYPAIR_HEX` | Stable Mesh identity; an ephemeral keypair is generated (with a warning) if omitted. |
+| `cacheDir` | `MESH_SDK_CACHE_DIR` | Mesh model/cache directory. |
+| `runtimeDir` | `MESH_SDK_RUNTIME_DIR` | Mesh runtime working directory. |
+| `modelRef` | `MESH_SDK_MODEL_REF` | Model to download/load in `node` mode. |
+| `downloadModel` | `true` | Download the model before loading it. Set `MESH_SDK_SKIP_DOWNLOAD=1` to disable via environment. |
+| `devicePolicy` | `"auto"` | `"auto"`, `"cpu"`, `"gpu"`, or `{ gpu: string[] }` with at least one GPU id. |
+| `inferenceTimeoutMs` | `120000` | Mesh SDK chat timeout (integer, minimum `1000`). |
+| `contextWindow` | `32768` | Fallback context size when discovery does not report one (integer, minimum `1024`). |
+| `maxTokens` | `8192` | OpenClaw catalog output-token limit (integer, minimum `1`). |
+| `unloadDrainTimeoutMs` | `10000` | Serving drain time when the node shuts down (integer, minimum `0`). |
+| `nativeRuntime` | download disabled | Mesh native-runtime resolver options; see below. |
+
+Validation errors surface as thrown errors with the field name, e.g.
+`inferenceTimeoutMs must be an integer greater than or equal to 1000` or
+`mode must be either "client" or "node"`.
+
+## `nativeRuntime` options
+
+Only relevant in `node` mode. Resolved via the SDK's
+`resolveNativeRuntime()` before the Mesh node starts.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `artifactDir` | `MESHLLM_NATIVE_RUNTIME_ARTIFACT_DIR` | Use this already-present runtime artifact directory. |
+| `searchDirs` | — | Additional directories to search for artifacts. |
+| `cacheDir` | — | Where downloads are cached. |
+| `selection` | — | Select a specific runtime entry from the manifest. |
+| `manifestPath` | — | Local manifest file instead of the default. |
+| `manifestUrl` | — | Remote manifest URL instead of the default. |
+| `allowDownload` | `false` (`MESH_SDK_RUNTIME_ALLOW_DOWNLOAD=1` enables) | Let the SDK download its recommended runtime. |
+| `verificationPolicy` | — | `"require_checksum"` or `"require_checksum_and_signature"`. |
+
+## Environment variables at a glance
+
+| Variable | Effect |
+| --- | --- |
+| `MESH_SDK_INVITE_TOKEN` | `inviteToken` fallback. |
+| `MESH_SDK_OWNER_KEYPAIR_HEX` | `ownerKeypairHex` fallback. |
+| `MESH_SDK_CACHE_DIR` | `cacheDir` fallback. |
+| `MESH_SDK_RUNTIME_DIR` | `runtimeDir` fallback. |
+| `MESH_SDK_MODEL_REF` | `modelRef` fallback. |
+| `MESH_SDK_SKIP_DOWNLOAD` | `=1` disables the model download despite `downloadModel` defaulting to `true`. |
+| `MESH_SDK_RUNTIME_ALLOW_DOWNLOAD` | `=1` enables native-runtime download. |
+| `MESHLLM_NATIVE_RUNTIME_ARTIFACT_DIR` | `nativeRuntime.artifactDir` fallback. |
+
+## Sensitive fields
+
+`inviteToken` and `ownerKeypairHex` are marked sensitive in the manifest's
+`uiHints`, so conforming OpenClaw UIs mask them; `modelRef`,
+`nativeRuntime.artifactDir`, and `nativeRuntime.allowDownload` carry labels
+for the config UI.

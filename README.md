@@ -150,3 +150,7 @@ then the Mesh node is stopped.
 `MESHLLM_NATIVE_RUNTIME_ARTIFACT_DIR`,
 `MESH_SDK_RUNTIME_ALLOW_DOWNLOAD`, and `MESH_SDK_SKIP_DOWNLOAD` are also
 honored.
+
+The same guidance is published as a browsable site in [docs-site](docs-site/)
+(Nextra, the same docs framework Skippy uses): `npm run dev` from that
+directory serves it locally and `npm run build` produces the static output.
