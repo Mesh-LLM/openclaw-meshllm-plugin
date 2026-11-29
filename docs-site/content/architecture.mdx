@@ -1,0 +1,116 @@
+---
+title: Architecture
+description: How the plugin wires the MeshLLM Node SDK into OpenClaw — provider registration, runtime lifecycle, streaming, and tool calls.
+---
+
+# Architecture
+
+One entrypoint,
+[`index.ts`](https://github.com/Mesh-LLM/openclaw-meshllm-plugin/blob/main/index.ts),
+calls `definePluginEntry` and, in `register(api)`, resolves the config,
+creates a `MeshRuntime`, and registers three things: a service, a model
+provider, and a model-catalog provider.
+
+## Provider registration
+
+- **Service `meshllm-runtime`** — `start` boots the runtime, `stop` drains
+  and shuts it down; OpenClaw manages the lifecycle.
+- **Provider `meshllm`** — the catalog `run` lists Mesh models and returns
+  the provider config (`order: "late"`, so real providers sort first). Auth
+  is synthetic: `resolveSyntheticAuth` returns the marker
+  `meshllm-node-sdk` because the Mesh uses an invite token, not an API key —
+  `buildMissingAuthMessage` points users at `inviteToken`. `createStreamFn`
+  is attached to models whose `api` matches the plugin's API id.
+  `resolveReasoningOutputMode` returns `"tagged"`.
+- **Model catalog provider** — `registerModelCatalogProvider` with
+  `kinds: ["text"]` publishes a live catalog from
+  `inference.listModels()`; each entry carries the model definition below.
+- **Dynamic models** — `resolveDynamicModel` builds an on-the-fly model
+  definition for any `meshllm/<model-id>` so unknown ids still resolve.
+
+## Runtime lifecycle (`src/runtime.ts`)
+
+`MeshRuntime.start()` is idempotent and single-flight: concurrent callers
+await the same start promise.
+
+1. Require `inviteToken`; throw otherwise.
+2. Dynamically import `@meshllm/sdk` and check it exposes `Client`, `Node`,
+   `generateOwnerKeypairHex`, and `resolveNativeRuntime`.
+3. Use the configured owner keypair or generate an ephemeral one (with a
+   warning).
+4. `client` mode: `Client.create({ ownerKeypairHex, inviteToken })`.
+   `node` mode: `resolveNativeRuntime(...)` first (logging download
+   progress), then `Node.create(..., { servingEnabled: true })`, and if
+   `modelRef` is set, `node.models.download(modelRef)` (unless
+   `downloadModel` is false) followed by
+   `node.serving.load(modelRef, { devicePolicy })`.
+5. Log peer count from `handle.status()`. On failure the partial handle is
+   stopped before the error propagates.
+
+`stop()` in `node` mode drains serving first — `unloadInstance` by instance
+id when available, otherwise `unloadModel` — with
+`unloadDrainTimeoutMs`, then stops the client/node handle.
+
+## Chat and streaming (`src/stream.ts`, `src/runtime.ts`)
+
+`runtime.chat()` calls the SDK's unary `inference.chat()` with
+`inferenceTimeoutMs` (or the per-request override) and bridges OpenClaw's
+`AbortSignal`: an abort rejects the local promise immediately with an
+`AbortError`. Because SDK `0.68.0` returns the request id only after the
+call completes, the abort cannot be forwarded to the running Mesh request.
+Mesh-side `failed`/`timeout` events are turned into thrown errors.
+
+The raw stream function pushes a `start` event, then — after the unary call
+resolves — a single `text_start` / `text_delta` / `text_end` triple with the
+whole answer, then `done`. Token usage is estimated at roughly four
+characters per token with zero cost. Aborts end the stream with
+`stopReason: "aborted"`.
+
+That raw function is wrapped with OpenClaw's
+`createPlainTextToolCallCompatWrapper`, the public tool-call repair wrapper,
+so models that follow the plain-text protocol still produce working tool
+calls despite the SDK not accepting native tool definitions.
+
+## Messages and tools (`src/messages.ts`)
+
+`toMeshMessages` flattens an OpenClaw context into role/content strings:
+
+- The system prompt plus, when tools are declared, a plain-text tool
+  instruction block listing each tool's name, description, and parameters,
+  and the exact call form `` `[tool:TOOL_NAME]{"argument":"value"}` `` —
+  unwrapped, not in Markdown.
+- Text, thinking, and tool-call content are serialized to text; images are
+  replaced with `[image omitted: <mime>]` placeholders because the SDK chat
+  request accepts string content only.
+- Tool results become `user` messages prefixed
+  `` `Tool result for <toolName>` `` (with `(error)` when applicable).
+
+## Provider/model mapping (`src/provider.ts`)
+
+- Provider id `meshllm`, API family `openai-completions` — OpenClaw's catalog
+  schema requires a known API family even though `createStreamFn` replaces
+  the transport — and base URL `meshllm://node-sdk`.
+- Models advertise `input: ["text"]`, zero cost, `maxTokens` from config,
+  and a context window of the serving-reported `contextLength` when
+  available (node mode merges serving status into discovered models),
+  otherwise the `contextWindow` fallback.
+- `reasoning` is `true` when the mesh reports the reasoning capability as
+  `Supported` or `Likely`.
+
+## What commonly goes wrong
+
+- **Missing invite** — startup throws
+  `MeshLLM requires inviteToken in plugins.entries.meshllm.config or MESH_SDK_INVITE_TOKEN`.
+- **Identity churn** — omitting `ownerKeypairHex` mints a fresh identity per
+  Gateway restart; configure a stable keypair.
+- **No token streaming** — answers arrive as one chunk; the UI shows a
+  single drop instead of a stream.
+- **Tool calls that don't follow the protocol** — the model must emit the
+  exact plain-text form for the repair wrapper to reconstruct a tool call;
+  models that wrap it in Markdown or invent syntax fail.
+- **Aborts are local-only** — the Mesh request keeps running; only the
+  local stream closes.
+- **`node` mode without a runtime** — if `nativeRuntime.artifactDir` is
+  unset and `allowDownload` is false, runtime resolution fails.
+- **Wrong `modelRef`** — download or `serving.load` fails and startup
+  errors out.

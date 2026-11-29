@@ -1,0 +1,103 @@
+---
+title: Overview
+description: An OpenClaw model-provider plugin that joins a MeshLLM mesh as a client, or as a serving node with a local model.
+---
+
+# Introducing the OpenClaw MeshLLM plugin
+
+The `meshllm` plugin is a standalone [OpenClaw](https://openclaw.ai) model-provider
+plugin for the [MeshLLM Node SDK](https://github.com/Mesh-LLM/mesh-llm). It
+joins a Mesh and exposes the models the Mesh advertises to OpenClaw under the
+`meshllm/` provider prefix. It has two modes:
+
+- `client` — join a Mesh and use its advertised models for OpenClaw inference.
+- `node` — do the same while also loading a local model and serving it into
+  the Mesh.
+
+## Why use it
+
+- Run OpenClaw agents on Mesh models without standing up an HTTP inference
+  endpoint: the plugin talks to the Mesh over the Node SDK from inside the
+  Gateway process.
+- Contribute compute: in `node` mode the plugin resolves a native runtime,
+  optionally downloads your model, loads it, and serves it into the Mesh while
+  still using Mesh models for inference.
+- Get a live model catalog: the provider's catalog comes from the Mesh
+  (`inference.listModels()`), not a hard-coded list.
+- Keep a stable Mesh identity: configure an owner keypair once and every
+  Gateway restart presents the same identity.
+
+## The shortest working example
+
+Build the sibling Mesh Node SDK's native addon, then add the plugin to
+`openclaw.json` in client mode:
+
+```json5
+{
+  plugins: {
+    load: {
+      paths: ["/absolute/path/to/openclaw-meshllm"],
+    },
+    entries: {
+      meshllm: {
+        enabled: true,
+        config: {
+          mode: "client",
+          inviteToken: "your-public-or-private-mesh-invite",
+          ownerKeypairHex: "your-stable-owner-keypair-hex",
+        },
+      },
+    },
+  },
+}
+```
+
+Restart the Gateway and confirm the Mesh models are visible:
+
+```sh
+openclaw gateway restart
+openclaw models list --provider meshllm
+```
+
+Then set the `meshllm/<model-id>` you want as the agent's primary model using
+your normal OpenClaw model configuration flow. Full steps, including `node`
+mode, are in [Getting Started](/getting-started/).
+
+## Current SDK constraints
+
+This plugin is young and tracks the MeshLLM SDK closely. With SDK `0.68.0`:
+
+- `inference.chat()` is a unary call, so OpenClaw receives each answer as one
+  text chunk rather than token-by-token streaming.
+- The SDK accepts role/content messages but not native tool definitions. The
+  plugin injects a plain-text tool-call protocol and wraps the stream with
+  OpenClaw's public tool-call repair wrapper, so compatible models can still
+  call OpenClaw tools.
+- The SDK returns a request ID only after the unary call completes. An OpenClaw
+  abort therefore closes the local response stream promptly, but this SDK
+  version cannot forward the abort to an already-running Mesh request.
+- `@meshllm/sdk` is not published on npm yet. The plugin depends on the
+  sibling source package at `../mesh-llm/sdk/node`, so a checkout of
+  [Mesh-LLM/mesh-llm](https://github.com/Mesh-LLM/mesh-llm) next to this repo
+  is required to build and run it.
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `openclaw.plugin.json` | Plugin manifest: id `meshllm`, `meshllm/` model prefix, startup activation, and the full config schema. |
+| `index.ts` | Plugin entrypoint: registers the runtime service, the `meshllm` provider, and the live model-catalog provider. |
+| `src/config.ts` | Config resolution and validation with defaults and `MESH_SDK_*` environment fallbacks. |
+| `src/runtime.ts` | `MeshRuntime`: SDK loading, Mesh client/node lifecycle, model listing, unary chat with timeout and abort. |
+| `src/stream.ts` | The OpenClaw stream function: one-chunk events, usage estimation, tool-call repair wrapper. |
+| `src/messages.ts` | Flattens OpenClaw contexts to role/content messages and injects the plain-text tool protocol. |
+| `src/provider.ts` | Provider/model definitions: API family, auth marker, capability and context-window mapping. |
+| `test/` | Unit tests that exercise config, messages, streaming, and runtime lifecycle against a fake SDK handle. |
+| `.github/workflows/ci.yml` | CI: build, tests, runtime-dependency audit, and a package-content check. |
+
+## Learn
+
+- [Build and test](/getting-started/)
+- [Install into OpenClaw](/getting-started/install/)
+- [Configuration](/configuration/)
+- [Architecture](/architecture/)

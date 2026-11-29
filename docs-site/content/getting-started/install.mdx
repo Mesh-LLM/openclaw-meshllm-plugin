@@ -1,0 +1,92 @@
+---
+title: Install into OpenClaw
+description: Point the OpenClaw Gateway at the plugin, configure a mode, and confirm Mesh models appear.
+---
+
+# Install into OpenClaw
+
+Build the plugin first (see [Build and test](/getting-started/)), then add it
+to `openclaw.json` under `plugins.load.paths` and enable an entry named
+`meshllm`:
+
+```json5
+{
+  plugins: {
+    load: {
+      paths: ["/absolute/path/to/openclaw-meshllm"],
+    },
+    entries: {
+      meshllm: {
+        enabled: true,
+        config: {
+          mode: "client",
+          inviteToken: "your-public-or-private-mesh-invite",
+          ownerKeypairHex: "your-stable-owner-keypair-hex",
+        },
+      },
+    },
+  },
+}
+```
+
+The plugin activates on Gateway startup. All config fields, defaults, and the
+environment-variable fallbacks are catalogued in
+[Configuration](/configuration/).
+
+## Environment variables
+
+The plugin also understands the Mesh SDK's existing environment variables, so
+secrets can stay out of the config file:
+
+```sh
+export MESH_SDK_INVITE_TOKEN='...'
+export MESH_SDK_OWNER_KEYPAIR_HEX='...'
+```
+
+Config values win over environment variables when both are set.
+
+## Restart and verify
+
+```sh
+openclaw gateway restart
+openclaw plugins inspect meshllm --runtime --json
+openclaw models list --provider meshllm
+```
+
+You should see the Mesh's advertised models listed under the `meshllm`
+provider. Set the `meshllm/<model-id>` you want as the agent's primary model
+using your normal OpenClaw model configuration flow.
+
+## Identity
+
+If `ownerKeypairHex` is omitted, the plugin generates an ephemeral keypair on
+each Gateway start and logs a warning. Configure a stable keypair for a
+stable Mesh identity — otherwise your node's reputation and presence reset on
+every restart.
+
+## Serving-node mode
+
+`mode: "node"` does everything client mode does, plus: resolve a native
+runtime, start a serving-enabled Mesh node, optionally download the
+configured model, and load it:
+
+```json5
+config: {
+  mode: "node",
+  inviteToken: "your-public-or-private-mesh-invite",
+  ownerKeypairHex: "your-stable-owner-keypair-hex",
+  modelRef: "Qwen2.5-3B-Instruct-Q4_K_M",
+  downloadModel: true,
+  devicePolicy: "auto",
+  nativeRuntime: {
+    artifactDir: "/path/to/meshllm-native-runtime-darwin-aarch64-metal",
+    allowDownload: false,
+  },
+}
+```
+
+Point `nativeRuntime.artifactDir` at an already-resolved native runtime, or
+set `nativeRuntime.allowDownload: true` to let the SDK download its
+recommended runtime. When OpenClaw stops the plugin, the serving instance is
+drained and unloaded, then the Mesh node stops. The exact fields and the
+verification policies are in [Configuration](/configuration/).

@@ -1,0 +1,57 @@
+---
+title: Build and test
+description: Compile the plugin and its SDK dependency, run the unit tests, and see what CI checks.
+---
+
+# Build and test
+
+The plugin is a TypeScript package (`openclaw-meshllm`) that compiles to
+`dist/` with `tsc`. It depends on `@meshllm/sdk`, which is **not published on
+npm** — `package.json` resolves it from the sibling source package at
+`../mesh-llm/sdk/node`. Node `>=22.19` is required.
+
+## Build
+
+Check out [Mesh-LLM/mesh-llm](https://github.com/Mesh-LLM/mesh-llm) as a
+sibling of this repo, build the Mesh Node native addon, then build and test
+the plugin:
+
+```sh
+cd ../mesh-llm/sdk/node
+npm run build:native
+cd ../../openclaw-meshllm
+npm install
+npm test
+```
+
+`npm test` compiles to `dist/` and runs the compiled tests with
+`node --test dist/test/*.test.js`. `npm run build` and `npm run clean` manage
+`dist/` on their own.
+
+## What the tests cover
+
+The tests run in-process against a fake SDK handle — no network, no Mesh, no
+native addon needed:
+
+- `config.test.ts` — `resolveMeshPluginConfig` defaults, environment fallbacks
+  (`MESH_SDK_*`), and node-serving options.
+- `messages.test.ts` — OpenClaw-to-Mesh message flattening, including the
+  plain-text tool protocol and image placeholders.
+- `stream.test.ts` — the stream function's event shape for normal, empty,
+  and aborting completions.
+- `runtime.test.ts` — `MeshRuntime` start-once behavior, listing, chat,
+  node-mode serving lifecycle, and shutdown ordering against a fake SDK
+  module.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull
+request on `ubuntu-latest` with Node 24. It checks out both this plugin and
+`Mesh-LLM/mesh-llm`, then:
+
+1. `npm ci`
+2. `npm test`
+3. `npm audit --omit=dev` — runtime dependencies must be clean.
+4. `npm pack --dry-run` — the published file list must stay sane.
+
+Keeping `npm test` green locally keeps CI green.
